@@ -15,7 +15,15 @@ import type {
   TrackingStatus,
 } from '@/types/tracking';
 import { loadLatestLocation } from '@/utils/location-storage';
-import { startSyncWorker, stopSyncWorker, triggerSyncOnce, getPendingCount } from '@/services/sync.service';
+import {
+  startSyncWorker,
+  stopSyncWorker,
+  triggerSyncOnce,
+  getPendingCount,
+  setSyncStatusListener,
+  isNetworkError,
+  type SyncStatus,
+} from '@/services/sync.service';
 
 interface UseDriverTrackingResult {
   permissionStatus: LocationPermissionStatus;
@@ -30,6 +38,8 @@ interface UseDriverTrackingResult {
   pendingSyncCount: number;
   lastSyncAt: number | null;
   lastSyncError: string | null;
+  /** null = unknown, true = reachable, false = offline. */
+  isOnline: boolean | null;
   triggerSync: () => Promise<void>;
 }
 
@@ -95,9 +105,29 @@ export function useDriverTracking(): UseDriverTrackingResult {
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean | null>(null);
 
   const lastTimestampRef = useRef<number | null>(null);
   const syncCountIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  /** Reflect automatic sync outcomes reported by the sync service. */
+  const handleSyncStatus = useCallback((status: SyncStatus) => {
+    setIsSyncing(status.isSyncing);
+    if (status.isSyncing) return;
+
+    if (status.synced > 0) {
+      setLastSyncAt(Date.now());
+      setLastSyncError(null);
+      setIsOnline(true);
+    } else if (status.failed > 0) {
+      if (status.networkError) {
+        setIsOnline(false);
+        setLastSyncError('Offline – tracking continues. Locations will sync when reconnected.');
+      } else {
+        setLastSyncError(`${status.failed} location(s) could not be synced. Will retry automatically.`);
+      }
+    }
+  }, []);
 
   /** Pull the newest persisted fix (if any) into component state. */
   const refreshLocation = useCallback(async () => {
@@ -122,14 +152,19 @@ export function useDriverTracking(): UseDriverTrackingResult {
       const result = await triggerSyncOnce();
       if (result.synced > 0) {
         setLastSyncAt(Date.now());
+        setIsOnline(true);
       }
       if (result.failed > 0 && result.synced === 0) {
         setLastSyncError(`${result.failed} location(s) failed to sync`);
+        setIsOnline(false);
       }
       await refreshSyncCount();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Sync failed';
       setLastSyncError(message);
+      if (isNetworkError(message)) {
+        setIsOnline(false);
+      }
     } finally {
       setIsSyncing(false);
     }
@@ -142,6 +177,7 @@ export function useDriverTracking(): UseDriverTrackingResult {
       console.warn('[use-driver-tracking] Failed to stop updates:', stopError);
     }
     stopSyncWorker();
+    setSyncStatusListener(null);
     if (syncCountIntervalRef.current) {
       clearInterval(syncCountIntervalRef.current);
       syncCountIntervalRef.current = null;
@@ -230,6 +266,7 @@ export function useDriverTracking(): UseDriverTrackingResult {
       void refreshLocation();
 
       // Start sync worker for foreground API submission
+      setSyncStatusListener(handleSyncStatus);
       startSyncWorker(5000);
       // Poll pending count periodically
       syncCountIntervalRef.current = setInterval(() => {
@@ -240,7 +277,7 @@ export function useDriverTracking(): UseDriverTrackingResult {
       setTrackingStatus('error');
       setError(toTrackingError(caught));
     }
-  }, [refreshLocation, refreshSyncCount]);
+  }, [refreshLocation, refreshSyncCount, handleSyncStatus]);
 
   // On mount: read permissions (without prompting) and load any persisted fix.
   useEffect(() => {
@@ -293,6 +330,7 @@ export function useDriverTracking(): UseDriverTrackingResult {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      setSyncStatusListener(null);
       if (syncCountIntervalRef.current) {
         clearInterval(syncCountIntervalRef.current);
       }
@@ -312,6 +350,7 @@ export function useDriverTracking(): UseDriverTrackingResult {
     pendingSyncCount,
     lastSyncAt,
     lastSyncError,
+    isOnline,
     triggerSync,
   };
 }

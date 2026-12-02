@@ -1,24 +1,43 @@
-import { Keyboard, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackingButton } from '@/components/tracking/TrackingButton';
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
-import { DEMO_DRIVER } from '@/constants/demo';
+import { useTheme } from '@/hooks/use-theme';
+
+const BRAND = {
+  header: '#0B2A4A',
+  headerSubtitle: 'rgba(255, 255, 255, 0.72)',
+  accent: '#F59E0B',
+  logo: '#1E5AA8',
+};
 
 export default function DriverLoginScreen() {
   const { login, isRestoring, isAuthenticated } = useAuth();
-  const [username, setUsername] = useState('driver');
+  const theme = useTheme();
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [focusedField, setFocusedField] = useState<'username' | 'password' | null>(null);
 
   const handleLogin = async () => {
     if (!username.trim() || !password.trim()) {
-      setError('Username and password are required');
+      setError('Enter your username and password to sign in.');
       return;
     }
 
@@ -26,9 +45,14 @@ export default function DriverLoginScreen() {
     setError(null);
 
     try {
-      await login(username, password);
-    } catch {
-      setError('Invalid credentials. Please try again.');
+      await login(username.trim(), password);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      setError(
+        message && message !== 'Login failed'
+          ? message
+          : 'Invalid username or password. Please try again.',
+      );
     } finally {
       setIsLoading(false);
     }
@@ -50,88 +74,146 @@ export default function DriverLoginScreen() {
 
   const dismissKeyboard = () => Keyboard.dismiss();
 
+  const inputBorder = (field: 'username' | 'password') =>
+    focusedField === field ? theme.primary : 'rgba(127, 127, 127, 0.35)';
+
   return (
     <ThemedView style={styles.container} onTouchStart={dismissKeyboard}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.keyboardAvoiding}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : undefined}
-      >
-        <View style={styles.content}>
-          <View style={styles.header}>
-            <ThemedText type="subtitle" style={styles.title}>
-              Driver Login
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Truck Tracking Demo
-            </ThemedText>
-          </View>
+      <SafeAreaView style={styles.safeArea}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.flex}
+        >
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.content}>
+              <View style={styles.brandHeader}>
+                <View style={styles.logo}>
+                  <ThemedText style={styles.logoText}>TT</ThemedText>
+                </View>
+                <ThemedText style={styles.brandTitle}>TruckTrack</ThemedText>
+                <ThemedText style={styles.brandSubtitle}>Driver Fleet Tracking</ThemedText>
+                <View style={styles.accentBar} />
+              </View>
 
-          <View style={styles.demoInfo}>
-            <ThemedText type="small" themeColor="textSecondary">
-              Demo account: <ThemedText type="small" style={{ fontWeight: '600' }}>{DEMO_DRIVER.name}</ThemedText>
-              {'\n'}Truck: <ThemedText type="small" style={{ fontWeight: '600' }}>{DEMO_DRIVER.truckNumber}</ThemedText>
-            </ThemedText>
-          </View>
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: theme.background, borderColor: 'rgba(127, 127, 127, 0.18)' },
+                ]}
+              >
+                <ThemedText type="subtitle" style={styles.cardTitle}>
+                  Sign in
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.cardSubtitle}>
+                  Access your assigned truck and start tracking.
+                </ThemedText>
 
-          {error ? (
-            <ThemedView style={styles.errorContainer}>
-              <ThemedText type="small" themeColor="error" style={styles.errorText}>
-                {error}
-              </ThemedText>
-            </ThemedView>
-          ) : null}
+                {error ? (
+                  <ThemedView style={styles.errorContainer}>
+                    <ThemedText type="small" themeColor="error" style={styles.errorText}>
+                      {error}
+                    </ThemedText>
+                  </ThemedView>
+                ) : null}
 
-          <View style={styles.form}>
-            <View style={styles.field}>
-              <ThemedText type="small" style={styles.label}>
-                Username
-              </ThemedText>
-              <TextInput
-                style={styles.input}
-                value={username}
-                onChangeText={setUsername}
-                autoCapitalize="none"
-                autoComplete="username"
-                textContentType="username"
-                placeholder="driver"
-              />
-            </View>
+                <View style={styles.field}>
+                  <ThemedText type="small" style={[styles.label, { color: theme.text }]}>
+                    Username
+                  </ThemedText>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: inputBorder('username'),
+                        color: theme.text,
+                      },
+                    ]}
+                    value={username}
+                    onChangeText={setUsername}
+                    onFocus={() => setFocusedField('username')}
+                    onBlur={() => setFocusedField(null)}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="username"
+                    textContentType="username"
+                    placeholder="Enter username"
+                    placeholderTextColor={theme.textSecondary}
+                    returnKeyType="next"
+                    editable={!isLoading}
+                  />
+                </View>
 
-            <View style={styles.field}>
-              <ThemedText type="small" style={styles.label}>
-                Password
-              </ThemedText>
-              <View style={styles.passwordWrapper}>
-                <TextInput
-                  style={styles.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPassword}
-                  autoComplete="password"
-                  textContentType="password"
-                  placeholder="Enter password"
-                />
-                <View style={styles.toggleButtonWrapper}>
+                <View style={styles.field}>
+                  <ThemedText type="small" style={[styles.label, { color: theme.text }]}>
+                    Password
+                  </ThemedText>
+                  <View style={styles.passwordRow}>
+                    <TextInput
+                      style={[
+                        styles.input,
+                        styles.passwordInput,
+                        {
+                          backgroundColor: theme.backgroundElement,
+                          borderColor: inputBorder('password'),
+                          color: theme.text,
+                        },
+                      ]}
+                      value={password}
+                      onChangeText={setPassword}
+                      onFocus={() => setFocusedField('password')}
+                      onBlur={() => setFocusedField(null)}
+                      secureTextEntry={!showPassword}
+                      autoComplete="password"
+                      textContentType="password"
+                      placeholder="Enter password"
+                      placeholderTextColor={theme.textSecondary}
+                      returnKeyType="go"
+                      onSubmitEditing={handleLogin}
+                      editable={!isLoading}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                      onPress={() => setShowPassword((prev) => !prev)}
+                      style={({ pressed }) => [
+                        styles.toggle,
+                        {
+                          backgroundColor: theme.backgroundElement,
+                          borderColor: inputBorder('password'),
+                          opacity: pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      <ThemedText style={[styles.toggleText, { color: theme.primary }]}>
+                        {showPassword ? 'Hide' : 'Show'}
+                      </ThemedText>
+                    </Pressable>
+                  </View>
+                </View>
+
+                <View style={styles.submit}>
                   <TrackingButton
-                    label={showPassword ? 'Hide' : 'Show'}
-                    variant="secondary"
-                    onPress={() => setShowPassword(!showPassword)}
+                    label="Sign In"
+                    variant="primary"
+                    onPress={handleLogin}
+                    loading={isLoading}
+                    disabled={isLoading}
                   />
                 </View>
               </View>
-            </View>
-          </View>
 
-          <TrackingButton
-            label="Start Journey"
-            variant="primary"
-            onPress={handleLogin}
-            loading={isLoading}
-            disabled={isLoading}
-          />
-        </View>
-      </KeyboardAvoidingView>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
+                Fleet Operations · Secure Driver Access
+              </ThemedText>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
     </ThemedView>
   );
 }
@@ -139,70 +221,125 @@ export default function DriverLoginScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: Spacing.four,
   },
-  keyboardAvoiding: {
-    flex: 1,
-  },
   content: {
     width: '100%',
-    maxWidth: 400,
+    maxWidth: 440,
     alignSelf: 'center',
+    gap: Spacing.four,
   },
-  header: {
+  brandHeader: {
+    backgroundColor: BRAND.header,
+    borderRadius: 20,
+    padding: Spacing.five,
     alignItems: 'center',
-    marginBottom: Spacing.four,
+    gap: Spacing.two,
   },
-  title: {
-    fontWeight: '700',
+  logo: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: BRAND.logo,
+    justifyContent: 'center',
+    alignItems: 'center',
     marginBottom: Spacing.one,
   },
-  demoInfo: {
-    backgroundColor: 'rgba(127, 127, 127, 0.08)',
-    borderRadius: 12,
-    padding: Spacing.three,
-    marginBottom: Spacing.four,
-    textAlign: 'center',
+  logoText: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  brandTitle: {
+    color: '#ffffff',
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  brandSubtitle: {
+    color: BRAND.headerSubtitle,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  accentBar: {
+    width: 48,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: BRAND.accent,
+    marginTop: Spacing.one,
+  },
+  card: {
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  cardTitle: {
+    fontSize: 26,
+    lineHeight: 32,
+  },
+  cardSubtitle: {
+    marginTop: -Spacing.one,
   },
   errorContainer: {
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    borderRadius: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderRadius: 10,
     padding: Spacing.two,
-    marginBottom: Spacing.three,
   },
   errorText: {
-    textAlign: 'center',
-  },
-  form: {
-    gap: Spacing.three,
-    marginBottom: Spacing.four,
+    lineHeight: 18,
   },
   field: {
     gap: Spacing.one,
   },
   label: {
-    fontWeight: '600',
+    fontWeight: '700',
+    fontSize: 13,
+    letterSpacing: 0.3,
   },
   input: {
-    borderWidth: 1,
-    borderColor: 'rgba(127, 127, 127, 0.3)',
-    borderRadius: 8,
+    borderWidth: 1.5,
+    borderRadius: 12,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
+    paddingVertical: Spacing.three,
     fontSize: 16,
+    fontWeight: '500',
   },
-  passwordWrapper: {
+  passwordRow: {
     flexDirection: 'row',
+    alignItems: 'stretch',
     gap: Spacing.two,
+  },
+  passwordInput: {
+    flex: 1,
+  },
+  toggle: {
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingHorizontal: Spacing.three,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  toggleButtonWrapper: {
-    flex: 0,
-    minWidth: 80,
+  toggleText: {
+    fontWeight: '700',
+    fontSize: 15,
   },
-  loginButton: {
-    marginTop: Spacing.two,
+  submit: {
+    marginTop: Spacing.one,
+  },
+  footer: {
+    textAlign: 'center',
   },
   loadingContainer: {
     alignItems: 'center',
