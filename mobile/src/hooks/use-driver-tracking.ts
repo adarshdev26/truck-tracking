@@ -15,6 +15,7 @@ import type {
   TrackingStatus,
 } from '@/types/tracking';
 import { loadLatestLocation } from '@/utils/location-storage';
+import { startSyncWorker, stopSyncWorker, triggerSyncOnce, getPendingCount } from '@/services/sync.service';
 
 interface UseDriverTrackingResult {
   permissionStatus: LocationPermissionStatus;
@@ -25,6 +26,11 @@ interface UseDriverTrackingResult {
   isLocating: boolean;
   startTracking: () => Promise<void>;
   stopTracking: () => Promise<void>;
+  isSyncing: boolean;
+  pendingSyncCount: number;
+  lastSyncAt: number | null;
+  lastSyncError: string | null;
+  triggerSync: () => Promise<void>;
 }
 
 /** Normalize an Expo permission response into our simpler status union. */
@@ -74,6 +80,7 @@ function toTrackingError(error: unknown): TrackingError {
  * - While the app is in the foreground and tracking, we poll the persisted file
  *   so the on-screen values stay live without opening a second GPS stream.
  * - When the user returns to the app, we reload the latest persisted fix at once.
+ * - Sync worker runs in foreground to submit queued locations to the backend.
  */
 export function useDriverTracking(): UseDriverTrackingResult {
   const [permissionStatus, setPermissionStatus] =
@@ -84,9 +91,13 @@ export function useDriverTracking(): UseDriverTrackingResult {
   const [location, setLocation] = useState<LocationSnapshot | null>(null);
   const [error, setError] = useState<TrackingError | null>(null);
   const [isLocating, setIsLocating] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
 
-  // Avoid redundant state updates when the persisted fix has not changed.
   const lastTimestampRef = useRef<number | null>(null);
+  const syncCountIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   /** Pull the newest persisted fix (if any) into component state. */
   const refreshLocation = useCallback(async () => {
@@ -99,15 +110,46 @@ export function useDriverTracking(): UseDriverTrackingResult {
     setIsLocating(false);
   }, []);
 
+  const refreshSyncCount = useCallback(async () => {
+    const count = await getPendingCount();
+    setPendingSyncCount(count);
+  }, []);
+
+  const triggerSync = useCallback(async () => {
+    setIsSyncing(true);
+    setLastSyncError(null);
+    try {
+      const result = await triggerSyncOnce();
+      if (result.synced > 0) {
+        setLastSyncAt(Date.now());
+      }
+      if (result.failed > 0 && result.synced === 0) {
+        setLastSyncError(`${result.failed} location(s) failed to sync`);
+      }
+      await refreshSyncCount();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Sync failed';
+      setLastSyncError(message);
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [refreshSyncCount]);
+
   const stopTracking = useCallback(async () => {
     try {
       await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
     } catch (stopError) {
       console.warn('[use-driver-tracking] Failed to stop updates:', stopError);
     }
+    stopSyncWorker();
+    if (syncCountIntervalRef.current) {
+      clearInterval(syncCountIntervalRef.current);
+      syncCountIntervalRef.current = null;
+    }
     setIsLocating(false);
     setTrackingStatus('idle');
     setError(null);
+    setIsSyncing(false);
     // Keep the last known location visible after stopping.
   }, []);
 
@@ -164,9 +206,12 @@ export function useDriverTracking(): UseDriverTrackingResult {
     }
 
     // 4) Start the single background location task.
+    const alreadyStarted = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+
     try {
-      // Defensive: clear any previously registered task to avoid duplicates.
-      await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+      if (alreadyStarted) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+      }
 
       await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
         accuracy: Location.Accuracy.High,
@@ -183,11 +228,19 @@ export function useDriverTracking(): UseDriverTrackingResult {
       setTrackingStatus('tracking');
       setIsLocating(true);
       void refreshLocation();
+
+      // Start sync worker for foreground API submission
+      startSyncWorker(5000);
+      // Poll pending count periodically
+      syncCountIntervalRef.current = setInterval(() => {
+        void refreshSyncCount();
+      }, 10000);
+      await refreshSyncCount();
     } catch (caught) {
       setTrackingStatus('error');
       setError(toTrackingError(caught));
     }
-  }, [refreshLocation]);
+  }, [refreshLocation, refreshSyncCount]);
 
   // On mount: read permissions (without prompting) and load any persisted fix.
   useEffect(() => {
@@ -229,10 +282,22 @@ export function useDriverTracking(): UseDriverTrackingResult {
   // Reload the latest fix immediately when the user returns to the app.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshLocation();
+      if (state === 'active') {
+        void refreshLocation();
+        void refreshSyncCount();
+      }
     });
     return () => subscription.remove();
-  }, [refreshLocation]);
+  }, [refreshLocation, refreshSyncCount]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (syncCountIntervalRef.current) {
+        clearInterval(syncCountIntervalRef.current);
+      }
+    };
+  }, []);
 
   return {
     permissionStatus,
@@ -243,5 +308,10 @@ export function useDriverTracking(): UseDriverTrackingResult {
     isLocating,
     startTracking,
     stopTracking,
+    isSyncing,
+    pendingSyncCount,
+    lastSyncAt,
+    lastSyncError,
+    triggerSync,
   };
 }

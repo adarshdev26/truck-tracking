@@ -9,6 +9,7 @@ import { TrackingBanner } from '@/components/tracking/TrackingBanner';
 import { TrackingButton } from '@/components/tracking/TrackingButton';
 import { DEMO_DRIVER } from '@/constants/demo';
 import { Spacing } from '@/constants/theme';
+import { useAuth } from '@/hooks/use-auth';
 import { useDriverTracking } from '@/hooks/use-driver-tracking';
 import type { LocationPermissionStatus } from '@/types/tracking';
 import {
@@ -26,6 +27,7 @@ const PERMISSION_LABEL: Record<LocationPermissionStatus, string> = {
 };
 
 export default function DriverTrackingScreen() {
+  const { isAuthenticated, logout } = useAuth();
   const {
     permissionStatus,
     backgroundPermissionStatus,
@@ -35,11 +37,32 @@ export default function DriverTrackingScreen() {
     isLocating,
     startTracking,
     stopTracking,
+    isSyncing,
+    pendingSyncCount,
+    lastSyncAt,
+    lastSyncError,
+    triggerSync,
   } = useDriverTracking();
 
   const isTracking = trackingStatus === 'tracking';
   const permissionGranted = permissionStatus === 'granted';
   const backgroundGranted = backgroundPermissionStatus === 'granted';
+
+  if (!isAuthenticated) {
+    return null;
+  }
+
+  const handleLogout = async () => {
+    await logout();
+  };
+
+  const handleStartJourney = async () => {
+    await startTracking();
+  };
+
+  const handleStopJourney = async () => {
+    await stopTracking();
+  };
 
   return (
     <ThemedView style={styles.container}>
@@ -55,10 +78,19 @@ export default function DriverTrackingScreen() {
                 Driver Tracking
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                Milestone 1 · Foreground GPS
+                Milestone 5C · GPS + Backend Sync
               </ThemedText>
             </View>
-            <StatusBadge status={trackingStatus} />
+            <View style={styles.headerActions}>
+              <View style={styles.logoutButtonWrapper}>
+                <TrackingButton
+                  label="Logout"
+                  variant="secondary"
+                  onPress={handleLogout}
+                />
+              </View>
+              <StatusBadge status={trackingStatus} />
+            </View>
           </View>
 
           {/* Driver / vehicle card */}
@@ -78,12 +110,54 @@ export default function DriverTrackingScreen() {
             </View>
           </View>
 
+          {/* Session & Sync status */}
+          <View style={styles.statusCard}>
+            <View style={styles.statusRow}>
+              <View style={styles.statusItem}>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Session
+                </ThemedText>
+                <ThemedText type="default" style={styles.statusValue}>
+                  Active
+                </ThemedText>
+              </View>
+              <View style={styles.statusItem}>
+                <ThemedText type="small" themeColor="textSecondary">
+                  GPS Tracking
+                </ThemedText>
+                <ThemedText type="default" style={styles.statusValue}>
+                  {isTracking ? 'Active' : 'Stopped'}
+                </ThemedText>
+              </View>
+              <View style={styles.statusItem}>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Server Sync
+                </ThemedText>
+                <ThemedText type="default" style={styles.statusValue} themeColor={
+                  isSyncing ? 'primary' : pendingSyncCount > 0 ? 'error' : 'text'
+                }>
+                  {isSyncing ? 'Syncing…' : pendingSyncCount > 0 ? `${pendingSyncCount} pending` : 'Up to date'}
+                </ThemedText>
+              </View>
+            </View>
+            {lastSyncAt && (
+              <ThemedText type="small" themeColor="textSecondary" style={styles.lastSyncText}>
+                Last successful sync: {formatTimestamp(lastSyncAt)}
+              </ThemedText>
+            )}
+            {lastSyncError && (
+              <ThemedText type="small" themeColor="error" style={styles.syncErrorText}>
+                {lastSyncError}
+              </ThemedText>
+            )}
+          </View>
+
           {/* Permission / error banners */}
           {!permissionGranted && !error ? (
             <TrackingBanner
               variant="warning"
               title="Location permission required"
-              message={`Foreground location permission is "${PERMISSION_LABEL[permissionStatus].toLowerCase()}". Tap Start Tracking to grant it.`}
+              message={`Foreground location permission is "${PERMISSION_LABEL[permissionStatus].toLowerCase()}". Tap Start Journey to grant it.`}
             />
           ) : null}
 
@@ -91,7 +165,7 @@ export default function DriverTrackingScreen() {
             <TrackingBanner
               variant="warning"
               title="Background permission needed"
-              message={`Background location is "${PERMISSION_LABEL[backgroundPermissionStatus].toLowerCase()}". Tap Start Tracking and choose "Allow all the time" to keep recording while minimized or with the screen locked.`}
+              message={`Background location is "${PERMISSION_LABEL[backgroundPermissionStatus].toLowerCase()}". Tap Start Journey and choose "Allow all the time" to keep recording while minimized or with the screen locked.`}
             />
           ) : null}
 
@@ -125,11 +199,11 @@ export default function DriverTrackingScreen() {
 
           <View style={styles.row}>
             <InfoTile label="Heading" value={formatHeading(location?.heading)} />
-            <InfoTile label="Last update" value={formatTimestamp(location?.timestamp)} />
+            <InfoTile label="Last GPS update" value={formatTimestamp(location?.timestamp)} />
           </View>
 
           {/* Tracking state indicator */}
-          <View style={[styles.statusRow, isTracking && styles.statusRowActive]}>
+          <View style={[styles.trackingStatusRow, isTracking && styles.trackingStatusRowActive]}>
             <View
               style={[styles.statusDot, isTracking ? styles.statusDotActive : styles.statusDotIdle]}
             />
@@ -144,19 +218,32 @@ export default function DriverTrackingScreen() {
             </ThemedText>
           ) : null}
 
+          {/* Sync status & manual trigger */}
+          {pendingSyncCount > 0 && (
+            <View style={styles.syncActions}>
+              <TrackingButton
+                label={`Sync Now (${pendingSyncCount} pending)`}
+                variant="secondary"
+                onPress={triggerSync}
+                loading={isSyncing}
+                disabled={isSyncing}
+              />
+            </View>
+          )}
+
           {/* Actions */}
           <View style={styles.actions}>
             <TrackingButton
-              label="Start Tracking"
+              label="Start Journey"
               variant="primary"
-              onPress={() => void startTracking()}
+              onPress={handleStartJourney}
               loading={isLocating}
               disabled={isTracking}
             />
             <TrackingButton
-              label="Stop Tracking"
+              label="Stop Journey"
               variant="danger"
-              onPress={stopTracking}
+              onPress={handleStopJourney}
               disabled={!isTracking && !isLocating}
             />
           </View>
@@ -186,6 +273,14 @@ const styles = StyleSheet.create({
   headerTitle: {
     lineHeight: 38,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  logoutButtonWrapper: {
+    minWidth: 80,
+  },
   driverCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -214,6 +309,31 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 18,
   },
+  statusCard: {
+    backgroundColor: 'rgba(127, 127, 127, 0.08)',
+    borderRadius: 12,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  statusItem: {
+    flex: 1,
+    minWidth: 100,
+  },
+  statusValue: {
+    fontWeight: '600',
+  },
+  lastSyncText: {
+    fontSize: 12,
+  },
+  syncErrorText: {
+    fontSize: 12,
+  },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -229,7 +349,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.two,
   },
-  statusRow: {
+  trackingStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
@@ -238,7 +358,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: 'rgba(127, 127, 127, 0.08)',
   },
-  statusRowActive: {
+  trackingStatusRowActive: {
     backgroundColor: 'rgba(29, 185, 84, 0.12)',
   },
   statusDot: {
@@ -257,6 +377,9 @@ const styles = StyleSheet.create({
   },
   locatingHint: {
     textAlign: 'center',
+  },
+  syncActions: {
+    marginTop: Spacing.two,
   },
   actions: {
     gap: Spacing.two,

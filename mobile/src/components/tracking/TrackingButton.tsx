@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, ViewStyle } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -6,14 +6,16 @@ import { Spacing } from '@/constants/theme';
 interface TrackingButtonProps {
   label: string;
   onPress: () => void;
-  variant: 'primary' | 'danger';
+  variant: 'primary' | 'danger' | 'secondary';
   disabled?: boolean;
   loading?: boolean;
+  style?: ViewStyle | ViewStyle[];
 }
 
 const BG: Record<TrackingButtonProps['variant'], string> = {
   primary: '#2563EB',
   danger: '#E5484D',
+  secondary: '#6B7280',
 };
 
 /** Full-width action button with loading and disabled support. */
@@ -23,6 +25,7 @@ export function TrackingButton({
   variant,
   disabled,
   loading,
+  style,
 }: TrackingButtonProps) {
   const isDisabled = disabled || loading;
   const background = isDisabled ? '#9AA0A6' : BG[variant];
@@ -36,6 +39,7 @@ export function TrackingButton({
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: background, opacity: pressed ? 0.85 : 1 },
+        style,
       ]}
     >
       <View style={styles.content}>
