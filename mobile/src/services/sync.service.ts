@@ -1,8 +1,9 @@
 import { getToken } from '@/services/auth.service';
 import { submitLocation } from '@/services/tracking.service';
-import { getPendingLocations, dequeueLocation, incrementAttempt } from '@/services/sync-queue.service';
+import { getPendingLocations, dequeueLocation, incrementAttempt, getPendingCount as queueGetPendingCount } from '@/services/sync-queue.service';
 
 const MAX_RETRIES = 5;
+const RETRY_BASE_DELAY_MS = 1000;
 
 let isSyncing = false;
 let syncInterval: ReturnType<typeof setInterval> | null = null;
@@ -25,12 +26,7 @@ export async function syncPendingLocations(): Promise<{ synced: number; failed: 
     const pending = await getPendingLocations();
 
     for (const item of pending) {
-      if (item.attempts >= MAX_RETRIES) {
-        console.warn('[sync-service] Max retries reached for location, removing:', item.snapshot.timestamp);
-        await dequeueLocation(item.snapshot.timestamp);
-        failed++;
-        continue;
-      }
+      const attemptNumber = item.attempts + 1;
 
       await incrementAttempt(item.snapshot.timestamp);
 
@@ -45,13 +41,16 @@ export async function syncPendingLocations(): Promise<{ synced: number; failed: 
         break;
       } else {
         failed++;
-        if (item.attempts + 1 >= MAX_RETRIES) {
-          console.warn('[sync-service] Max retries reached after this attempt');
+        if (attemptNumber >= MAX_RETRIES) {
+          console.warn('[sync-service] Max retries reached for location, will retry later:', item.snapshot.timestamp);
         }
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_DELAY_MS));
     }
+  } catch (error) {
+    console.error('[sync-service] Sync failed:', error);
+    failed = (await getPendingLocations()).length;
   } finally {
     isSyncing = false;
   }
@@ -67,7 +66,7 @@ export function startSyncWorker(intervalMs = 5000): void {
   syncInterval = setInterval(async () => {
     const token = await getToken();
     if (token) {
-      const count = await getPendingCount();
+      const count = await queueGetPendingCount();
       if (count > 0) {
         await syncPendingLocations();
       }
@@ -87,8 +86,7 @@ export function isSyncWorkerRunning(): boolean {
 }
 
 export async function getPendingCount(): Promise<number> {
-  const { getPendingCount: getCount } = await import('@/services/sync-queue.service');
-  return getCount();
+  return queueGetPendingCount();
 }
 
 export async function triggerSyncOnce(): Promise<{ synced: number; failed: number }> {

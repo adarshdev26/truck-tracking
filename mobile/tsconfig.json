@@ -9,7 +9,8 @@
       "@/assets/*": [
         "./assets/*"
       ]
-    }
+    },
+    "types": ["jest", "@testing-library/react-native"]
   },
   "include": [
     "**/*.ts",
